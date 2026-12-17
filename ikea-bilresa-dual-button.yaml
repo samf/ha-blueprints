@@ -1,0 +1,217 @@
+blueprint:
+  name: IKEA BILRESA Dual Button (Matter) – all presses
+  description: >
+    One automation for an IKEA BILRESA dual-button remote paired over Matter.
+    Handles single press, double press and long press on both buttons.
+
+    Long press: by default, the "repeat while held" step runs over and over
+    (with a delay between runs) until the button is released, or until the
+    safety limit is reached. Turn "repeat while held" off for a button to
+    use its long-press action as a one-shot action instead.
+
+    Example repeat step for dimming:
+      action: light.turn_on
+      target: {entity_id: light.living_room}
+      data: {brightness_step_pct: -10, transition: 0.3}
+  domain: automation
+  input:
+    buttons:
+      name: Buttons
+      icon: mdi:gesture-tap-button
+      input:
+        button_1:
+          name: Button 1 event entity
+          description: e.g. event.bilresa_dual_button_button_1
+          selector:
+            entity:
+              filter:
+                - integration: matter
+                  domain: event
+        button_2:
+          name: Button 2 event entity
+          description: e.g. event.bilresa_dual_button_button_2
+          selector:
+            entity:
+              filter:
+                - integration: matter
+                  domain: event
+
+    button_1_actions:
+      name: Button 1
+      icon: mdi:numeric-1-circle
+      input:
+        b1_single:
+          name: Single press
+          default: []
+          selector:
+            action: {}
+        b1_double:
+          name: Double press
+          default: []
+          selector:
+            action: {}
+        b1_hold_repeat_enabled:
+          name: Long press – repeat while held
+          description: "On: run the repeat step in a loop until release. Off: run the long-press action once."
+          default: true
+          selector:
+            boolean: {}
+        b1_hold_step:
+          name: Long press – repeat step
+          description: Runs on every loop iteration while the button is held.
+          default: []
+          selector:
+            action: {}
+        b1_long:
+          name: Long press – one-shot action
+          description: Runs once when the hold begins (only if "repeat while held" is off).
+          default: []
+          selector:
+            action: {}
+        b1_release:
+          name: Long press – release
+          description: Optional. Runs when the button is let go after a long press.
+          default: []
+          selector:
+            action: {}
+
+    button_2_actions:
+      name: Button 2
+      icon: mdi:numeric-2-circle
+      input:
+        b2_single:
+          name: Single press
+          default: []
+          selector:
+            action: {}
+        b2_double:
+          name: Double press
+          default: []
+          selector:
+            action: {}
+        b2_hold_repeat_enabled:
+          name: Long press – repeat while held
+          description: "On: run the repeat step in a loop until release. Off: run the long-press action once."
+          default: true
+          selector:
+            boolean: {}
+        b2_hold_step:
+          name: Long press – repeat step
+          description: Runs on every loop iteration while the button is held.
+          default: []
+          selector:
+            action: {}
+        b2_long:
+          name: Long press – one-shot action
+          description: Runs once when the hold begins (only if "repeat while held" is off).
+          default: []
+          selector:
+            action: {}
+        b2_release:
+          name: Long press – release
+          description: Optional. Runs when the button is let go after a long press.
+          default: []
+          selector:
+            action: {}
+
+    hold_settings:
+      name: Long-press loop settings
+      icon: mdi:repeat
+      collapsed: true
+      input:
+        hold_delay:
+          name: Delay between repeats
+          default: 300
+          selector:
+            number:
+              min: 50
+              max: 3000
+              step: 50
+              unit_of_measurement: ms
+              mode: box
+        hold_max:
+          name: Maximum repeats (safety limit)
+          description: Stops the loop even if the release event is missed.
+          default: 40
+          selector:
+            number:
+              min: 1
+              max: 500
+              mode: box
+
+# parallel so the long_release event can arrive while the hold loop is running
+mode: parallel
+max: 10
+
+variables:
+  b1_entity: !input button_1
+  b2_entity: !input button_2
+  b1_repeat: !input b1_hold_repeat_enabled
+  b2_repeat: !input b2_hold_repeat_enabled
+  hold_delay: !input hold_delay
+  hold_max: !input hold_max
+
+triggers:
+  # The event entity's state is a timestamp that changes on every press;
+  # the press type is in the event_type attribute.
+  - trigger: state
+    entity_id: !input button_1
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+    id: b1
+  - trigger: state
+    entity_id: !input button_2
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+    id: b2
+
+conditions: []
+
+actions:
+  - variables:
+      btn: "{{ trigger.id }}"
+      press: "{{ trigger.to_state.attributes.event_type }}"
+  - choose:
+      # ---------------- Button 1 ----------------
+      - conditions: "{{ btn == 'b1' and press == 'multi_press_1' }}"
+        sequence: !input b1_single
+      - conditions: "{{ btn == 'b1' and press == 'multi_press_2' }}"
+        sequence: !input b1_double
+      - conditions: "{{ btn == 'b1' and press == 'long_press' and b1_repeat }}"
+        sequence:
+          - repeat:
+              sequence:
+                - sequence: !input b1_hold_step
+                - delay:
+                    milliseconds: "{{ hold_delay | int }}"
+              until:
+                - condition: template
+                  value_template: >
+                    {{ state_attr(b1_entity, 'event_type') == 'long_release'
+                       or repeat.index >= (hold_max | int) }}
+      - conditions: "{{ btn == 'b1' and press == 'long_press' and not b1_repeat }}"
+        sequence: !input b1_long
+      - conditions: "{{ btn == 'b1' and press == 'long_release' }}"
+        sequence: !input b1_release
+
+      # ---------------- Button 2 ----------------
+      - conditions: "{{ btn == 'b2' and press == 'multi_press_1' }}"
+        sequence: !input b2_single
+      - conditions: "{{ btn == 'b2' and press == 'multi_press_2' }}"
+        sequence: !input b2_double
+      - conditions: "{{ btn == 'b2' and press == 'long_press' and b2_repeat }}"
+        sequence:
+          - repeat:
+              sequence:
+                - sequence: !input b2_hold_step
+                - delay:
+                    milliseconds: "{{ hold_delay | int }}"
+              until:
+                - condition: template
+                  value_template: >
+                    {{ state_attr(b2_entity, 'event_type') == 'long_release'
+                       or repeat.index >= (hold_max | int) }}
+      - conditions: "{{ btn == 'b2' and press == 'long_press' and not b2_repeat }}"
+        sequence: !input b2_long
+      - conditions: "{{ btn == 'b2' and press == 'long_release' }}"
+        sequence: !input b2_release
